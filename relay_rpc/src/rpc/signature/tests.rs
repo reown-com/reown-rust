@@ -62,7 +62,7 @@ fn header(kid: &SigningKey) -> Value {
 }
 
 fn claims() -> Value {
-    serde_json::to_value(delivery().claims(IAT)).unwrap()
+    serde_json::to_value(delivery_claims(&delivery(), IAT)).unwrap()
 }
 
 fn set(json: &mut Value, key: &str, value: Value) {
@@ -71,8 +71,45 @@ fn set(json: &mut Value, key: &str, value: Value) {
 
 type Tamper = (&'static str, fn(&mut SubscriptionData));
 
+fn delivery_claims(data: &SubscriptionData, iat: i64) -> DeliveryClaims {
+    let attestation = data.attestation.as_deref();
+    super::claims(
+        &data.topic,
+        &data.message,
+        attestation,
+        data.published_at,
+        data.tag,
+        iat,
+    )
+}
+
+fn sign_at(
+    data: &SubscriptionData,
+    key: &SigningKey,
+    iat: i64,
+) -> Result<String, DeliverySignatureError> {
+    super::encode(key, &delivery_claims(data, iat))
+}
+
 fn verify(token: &str) -> Result<DeliveryClaims, DeliverySignatureError> {
     with_token(token).verify_signature(&key().verifying_key())
+}
+
+/// `signature::verify` with the `delivery()` values, `attestation` aside.
+fn verify_values(
+    token: &str,
+    attestation: Option<&str>,
+) -> Result<DeliveryClaims, DeliverySignatureError> {
+    let d = delivery();
+    super::verify(
+        token,
+        &key().verifying_key(),
+        &d.topic,
+        &d.message,
+        attestation,
+        d.published_at,
+        d.tag,
+    )
 }
 
 macro_rules! assert_jwt_error {
@@ -87,9 +124,9 @@ macro_rules! assert_jwt_error {
 
 #[test]
 fn golden_vector() {
-    let token = delivery().sign_at(&key(), IAT).unwrap();
+    let token = sign_at(&delivery(), &key(), IAT).unwrap();
     assert_eq!(token, GOLDEN);
-    assert_eq!(verify(GOLDEN).unwrap(), delivery().claims(IAT));
+    assert_eq!(verify(GOLDEN).unwrap(), delivery_claims(&delivery(), IAT));
 
     let mut parts = GOLDEN.split('.');
     let header = decode(parts.next().unwrap());
@@ -113,7 +150,7 @@ fn golden_vector() {
 
 #[test]
 fn round_trip_with_attestation() {
-    let data = with_token(delivery().sign_at(&key(), IAT).unwrap());
+    let data = with_token(sign_at(&delivery(), &key(), IAT).unwrap());
     let claims = data.verify_signature(&key().verifying_key()).unwrap();
     assert!(claims.attestation_sha256.is_some());
 }
@@ -122,7 +159,7 @@ fn round_trip_with_attestation() {
 fn round_trip_without_attestation() {
     let mut data = delivery();
     data.attestation = None;
-    let token = data.sign_at(&key(), IAT).unwrap();
+    let token = sign_at(&data, &key(), IAT).unwrap();
     let claims_json = decode(token.split('.').nth(1).unwrap());
     assert!(claims_json.get("attestationSha256").is_none());
     data.signature = Some(token.into());
@@ -133,7 +170,7 @@ fn round_trip_without_attestation() {
 fn round_trip_with_tag_zero() {
     let mut data = delivery();
     data.tag = 0;
-    let token = data.sign_at(&key(), IAT).unwrap();
+    let token = sign_at(&data, &key(), IAT).unwrap();
     assert_eq!(
         decode(token.split('.').nth(1).unwrap()).get("tag"),
         Some(&json!(0))
@@ -174,6 +211,33 @@ fn duplicate_header_key_takes_the_last() {
     let header = format!(r#"{{"alg":"none","typ":"wc-delivery+jwt","kid":"{kid}","alg":"EdDSA"}}"#);
     let token = signed(&key(), &b64(&header), &b64(&claims().to_string()));
     assert!(verify(&token).is_ok());
+}
+
+#[test]
+fn sign_function_and_method_are_interchangeable() {
+    let d = delivery();
+    let token = super::sign(
+        &key(),
+        &d.topic,
+        &d.message,
+        Some("test_attestation"),
+        d.published_at,
+        d.tag,
+    )
+    .unwrap();
+    assert!(with_token(token)
+        .verify_signature(&key().verifying_key())
+        .is_ok());
+    let token = delivery().sign(&key()).unwrap();
+    assert!(verify_values(&token, Some("test_attestation")).is_ok());
+}
+
+#[test]
+fn golden_vector_verifies_through_verify() {
+    assert_eq!(
+        verify_values(GOLDEN, Some("test_attestation")).unwrap(),
+        delivery_claims(&delivery(), IAT)
+    );
 }
 
 #[test]
@@ -225,7 +289,7 @@ fn tampered_delivery_field_mismatches() {
 fn attestation_added_mismatches() {
     let mut data = delivery();
     data.attestation = None;
-    data.signature = Some(data.sign_at(&key(), IAT).unwrap().into());
+    data.signature = Some(sign_at(&data, &key(), IAT).unwrap().into());
     data.attestation = Some("test_attestation".into());
     let result = data.verify_signature(&key().verifying_key());
     assert!(matches!(result, Err(DeliverySignatureError::Mismatch)));
@@ -243,7 +307,7 @@ fn altered_claims_fail_signature() {
 
 #[test]
 fn other_key_fails_key_id() {
-    let token = delivery().sign_at(&other_key(), IAT).unwrap();
+    let token = sign_at(&delivery(), &other_key(), IAT).unwrap();
     assert!(matches!(verify(&token), Err(DeliverySignatureError::KeyId)));
 }
 
@@ -357,6 +421,60 @@ fn flipped_signature_byte_fails_signature() {
     *bytes.first_mut().unwrap() ^= 1;
     let token = format!("{message}.{}", BASE64URL_NOPAD.encode(&bytes));
     assert_jwt_error!(verify(&token), JwtError::Signature);
+}
+
+#[test]
+fn verify_with_changed_value_mismatches() {
+    let d = delivery();
+    let result = super::verify(
+        GOLDEN,
+        &key().verifying_key(),
+        &d.topic,
+        &d.message,
+        Some("test_attestation"),
+        d.published_at + 1,
+        d.tag,
+    );
+    assert!(
+        matches!(result, Err(DeliverySignatureError::Mismatch)),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn message_and_attestation_are_not_interchangeable() {
+    let d = delivery();
+    let token = super::sign(&key(), &d.topic, "a", Some("b"), d.published_at, d.tag).unwrap();
+    let result = super::verify(
+        &token,
+        &key().verifying_key(),
+        &d.topic,
+        "b",
+        Some("a"),
+        d.published_at,
+        d.tag,
+    );
+    assert!(
+        matches!(result, Err(DeliverySignatureError::Mismatch)),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn verify_with_attestation_presence_changed_mismatches() {
+    let result = verify_values(GOLDEN, None);
+    assert!(
+        matches!(result, Err(DeliverySignatureError::Mismatch)),
+        "{result:?}"
+    );
+    let mut data = delivery();
+    data.attestation = None;
+    let token = sign_at(&data, &key(), IAT).unwrap();
+    let result = verify_values(&token, Some("test_attestation"));
+    assert!(
+        matches!(result, Err(DeliverySignatureError::Mismatch)),
+        "{result:?}"
+    );
 }
 
 #[test]
