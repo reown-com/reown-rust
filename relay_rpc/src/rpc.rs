@@ -15,6 +15,7 @@ use {
 
 pub mod error;
 pub mod msg_id;
+pub mod signature;
 #[cfg(test)]
 mod tests;
 
@@ -707,6 +708,7 @@ impl Publish {
                 attestation: self.attestation.clone(),
                 published_at,
                 tag: self.tag,
+                signature: None,
             },
         }
     }
@@ -820,6 +822,11 @@ pub struct SubscriptionData {
     /// method used.
     #[serde(default, skip_serializing_if = "is_default")]
     pub tag: u32,
+
+    /// Relay signature over this delivery (compact JWS), from
+    /// [`SubscriptionData::sign`].
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub signature: Option<Arc<str>>,
 }
 
 /// Enum representing parameters of all possible RPC requests.

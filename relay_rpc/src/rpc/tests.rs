@@ -208,6 +208,7 @@ fn subscription() {
         attestation: Some(Arc::from("test_attestation")),
         published_at: 123,
         tag: 1000,
+        signature: None,
     };
     let params = Subscription {
         id: "test_id".into(),
@@ -444,6 +445,7 @@ fn validation() {
                 attestation: None,
                 published_at: 123,
                 tag: 1000,
+                signature: None,
             },
         }),
     };
@@ -461,6 +463,7 @@ fn validation() {
                 attestation: None,
                 published_at: 123,
                 tag: 1000,
+                signature: None,
             },
         }),
     };
@@ -478,6 +481,7 @@ fn validation() {
                 attestation: None,
                 published_at: 123,
                 tag: 1000,
+                signature: None,
             },
         }),
     };
