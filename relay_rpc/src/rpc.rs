@@ -618,6 +618,12 @@ pub struct AnalyticsData {
 
     #[serde(default, skip_serializing_if = "is_default")]
     pub contract_addresses: Option<Vec<Arc<str>>>,
+
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub digests: Option<Vec<Arc<str>>>,
+
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub authorization_nonces: Option<Vec<Arc<str>>>,
 }
 
 /// Wrapper for [`AnalyticsData`] to mitigate a problem with inconsistent
