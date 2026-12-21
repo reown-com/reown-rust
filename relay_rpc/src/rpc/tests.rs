@@ -17,6 +17,8 @@ fn request() {
                 rpc_methods: Some(vec!["rpc_method".into()]),
                 tx_hashes: Some(vec!["tx_hash".into()]),
                 contract_addresses: Some(vec!["contract_address".into()]),
+                digests: Some(vec!["digest".into()]),
+                authorization_nonces: Some(vec!["authorization_nonce".into()]),
             })),
         }),
     ));
@@ -25,7 +27,7 @@ fn request() {
 
     assert_eq!(
         &serialized,
-        r#"{"id":1,"jsonrpc":"2.0","method":"irn_publish","params":{"topic":"topic","message":"payload","attestation":"attestation_payload","ttl":12,"tag":0,"correlationId":123456789,"chainId":"chain_id","rpcMethods":["rpc_method"],"txHashes":["tx_hash"],"contractAddresses":["contract_address"]}}"#
+        r#"{"id":1,"jsonrpc":"2.0","method":"irn_publish","params":{"topic":"topic","message":"payload","attestation":"attestation_payload","ttl":12,"tag":0,"correlationId":123456789,"chainId":"chain_id","rpcMethods":["rpc_method"],"txHashes":["tx_hash"],"contractAddresses":["contract_address"],"digests":["digest"],"authorizationNonces":["authorization_nonce"]}}"#
     );
 
     let deserialized: Payload = serde_json::from_str(&serialized).unwrap();
@@ -748,5 +750,82 @@ fn broken_analytics() {
             "0xb78adbacb974a952c4fa8a27b20c1a005cb1da32031872a7688fb9a9e98acf37".into()
         ]),
         contract_addresses: Some(vec!["0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913".into()]),
+        digests: None,
+        authorization_nonces: None,
     });
+}
+
+#[test]
+fn typed_data_tnv_analytics() {
+    let serialized_nested = r#"
+        {
+            "id": 1797522059324215,
+            "jsonrpc": "2.0",
+            "method": "irn_publish",
+            "params": {
+                "topic": "91d91340ff9962e0981b34998a1114b10a82dc84941604a691ec4daa3084a0f1",
+                "message": "message",
+                "ttl": 300,
+                "tag": 1109,
+                "tvf": {
+                    "correlationId": 1797522059324215,
+                    "rpcMethods": ["eth_signTypedData_v4"],
+                    "chainId": "eip155:1",
+                    "txHashes": [],
+                    "contractAddresses": ["0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"],
+                    "digests": ["0xe1c51e548bb512c3c0a1c487898e9e0fe855cb3fe47b166eeb7b4e0d728123e0"],
+                    "authorizationNonces": ["0x67e39f7be66ade035cb019521bb75554f80d5bdc2c3fa18755f4e7eca46d152e"]
+                }
+            }
+        }
+        "#;
+
+    let serialized_flat = r#"
+        {
+            "id": 1797522059324215,
+            "jsonrpc": "2.0",
+            "method": "irn_publish",
+            "params": {
+                "topic": "91d91340ff9962e0981b34998a1114b10a82dc84941604a691ec4daa3084a0f1",
+                "message": "message",
+                "ttl": 300,
+                "tag": 1109,
+                "correlationId": 1797522059324215,
+                "rpcMethods": ["eth_signTypedData_v4"],
+                "chainId": "eip155:1",
+                "txHashes": [],
+                "contractAddresses": ["0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"],
+                "digests": ["0xe1c51e548bb512c3c0a1c487898e9e0fe855cb3fe47b166eeb7b4e0d728123e0"],
+                "authorizationNonces": ["0x67e39f7be66ade035cb019521bb75554f80d5bdc2c3fa18755f4e7eca46d152e"]
+            }
+        }
+        "#;
+
+    let mut nested: Payload = serde_json::from_str(serialized_nested).unwrap();
+    let mut flat: Payload = serde_json::from_str(serialized_flat).unwrap();
+
+    let analytics_nested = nested.strip_analytics().unwrap();
+    let analytics_flat = flat.strip_analytics().unwrap();
+
+    assert_eq!(analytics_nested, analytics_flat);
+    assert_eq!(analytics_nested, AnalyticsData {
+        correlation_id: Some(1797522059324215),
+        chain_id: Some("eip155:1".into()),
+        rpc_methods: Some(vec!["eth_signTypedData_v4".into()]),
+        tx_hashes: Some(vec![]),
+        contract_addresses: Some(vec!["0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48".into()]),
+        digests: Some(vec![
+            "0xe1c51e548bb512c3c0a1c487898e9e0fe855cb3fe47b166eeb7b4e0d728123e0".into()
+        ]),
+        authorization_nonces: Some(vec![
+            "0x67e39f7be66ade035cb019521bb75554f80d5bdc2c3fa18755f4e7eca46d152e".into()
+        ]),
+    });
+
+    let reserialized = serde_json::to_string(&analytics_nested).unwrap();
+    assert!(reserialized.contains(r#""txHashes":[]"#));
+    assert!(reserialized.contains(
+        r#""digests":["0xe1c51e548bb512c3c0a1c487898e9e0fe855cb3fe47b166eeb7b4e0d728123e0"]"#
+    ));
+    assert!(reserialized.contains(r#""authorizationNonces":["0x67e39f7be66ade035cb019521bb75554f80d5bdc2c3fa18755f4e7eca46d152e"]"#));
 }
